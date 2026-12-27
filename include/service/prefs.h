@@ -6,6 +6,11 @@ typedef const char * prefs_key_t;
 static constexpr prefs_key_t PREFS_KEY_WIFI_SSID = "ssid";
 static constexpr prefs_key_t PREFS_KEY_WIFI_PASS = "pass";
 
+static constexpr prefs_key_t PREFS_KEY_MQTT_HOST = "mqtt_host";
+static constexpr prefs_key_t PREFS_KEY_MQTT_PORT = "mqtt_port";
+static constexpr prefs_key_t PREFS_KEY_MQTT_USER = "mqtt_user";
+static constexpr prefs_key_t PREFS_KEY_MQTT_PASS = "mqtt_pass";
+
 static constexpr prefs_key_t PREFS_KEY_FPS_COUNTER = "fps_c";
 
 typedef enum prefs_wifi_icon_disp {
