@@ -252,10 +252,14 @@ static void build() {
 #if HAS(HOME_ASSISTANT_MQTT)
     GP.SPOILER_BEGIN("Home Assistant MQTT", GP_BLUE);
         render_string("Broker host", PREFS_KEY_MQTT_HOST);
+        GP.BREAK();
         GP.LABEL("Broker port");
         GP.NUMBER(PREFS_KEY_MQTT_PORT, "", prefs_get_int(PREFS_KEY_MQTT_PORT) == 0 ? 1883 : prefs_get_int(PREFS_KEY_MQTT_PORT));
+        GP.BREAK();
         render_string("Username", PREFS_KEY_MQTT_USER);
+        GP.BREAK();
         render_string("Password", PREFS_KEY_MQTT_PASS, true);
+        GP.BREAK();
     GP.SPOILER_END();
     GP.BREAK();
 #endif
