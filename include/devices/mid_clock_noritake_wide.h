@@ -11,6 +11,7 @@
 #define HAS_SERIAL_MIDI
 #define HAS_VARYING_BRIGHTNESS
 #define HAS_LIGHT_SENSOR
+#define HAS_HOME_ASSISTANT_MQTT
 
 // For Dev, not useful yet
 #define HAS_PIXEL_CAVE
