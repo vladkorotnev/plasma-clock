@@ -249,6 +249,17 @@ static void build() {
     GP.SPOILER_END();
     GP.BREAK();
 
+#if HAS(HOME_ASSISTANT_MQTT)
+    GP.SPOILER_BEGIN("Home Assistant MQTT", GP_BLUE);
+        render_string("Broker host", PREFS_KEY_MQTT_HOST);
+        GP.LABEL("Broker port");
+        GP.NUMBER(PREFS_KEY_MQTT_PORT, "", prefs_get_int(PREFS_KEY_MQTT_PORT) == 0 ? 1883 : prefs_get_int(PREFS_KEY_MQTT_PORT));
+        render_string("Username", PREFS_KEY_MQTT_USER);
+        render_string("Password", PREFS_KEY_MQTT_PASS, true);
+    GP.SPOILER_END();
+    GP.BREAK();
+#endif
+
     GP.SPOILER_BEGIN("Clock", GP_BLUE);
         render_bool("24-hour display:", PREFS_KEY_DISP_24_HRS);
         render_bool("Show seconds:", PREFS_KEY_SHOW_SECONDS);
@@ -577,6 +588,12 @@ void action() {
         save_int(PREFS_KEY_ALARM_MAX_DURATION_MINUTES, 0, 120);
         save_string(PREFS_KEY_WIFI_SSID);
         save_string(PREFS_KEY_WIFI_PASS);
+#if HAS(HOME_ASSISTANT_MQTT)
+        save_string(PREFS_KEY_MQTT_HOST);
+        save_int(PREFS_KEY_MQTT_PORT, 1, 65535);
+        save_string(PREFS_KEY_MQTT_USER);
+        save_string(PREFS_KEY_MQTT_PASS);
+#endif
         save_bool(PREFS_KEY_DISP_24_HRS);
         save_bool(PREFS_KEY_VOICE_24_HRS);
         save_bool(PREFS_KEY_BLINK_SEPARATORS);

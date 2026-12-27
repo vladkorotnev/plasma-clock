@@ -18,6 +18,7 @@
 #include <service/foo_client.h>
 #include <service/alarm.h>
 #include <service/disk.h>
+#include <service/home_assistant_mqtt.h>
 #include <network/admin_panel.h>
 #include <utils.h>
 #include <state.h>
@@ -248,6 +249,7 @@ void boot_task(void*) {
     wotd_start();
     foo_client_begin();
     power_mgmt_start(sensors, &display_driver, beepola);
+    home_assistant_mqtt_start(sensors);
     admin_panel_prepare(sensors, beepola);
 
     ESP_LOGI(LOG_TAG, "Constructing desktop");
