@@ -8,6 +8,7 @@
 #include <service/prefs.h>
 #include <service/foo_client.h>
 #include <service/localize.h>
+#include <service/home_assistant_mqtt.h>
 #include <views/idle_screens/simple_clock.h>
 #include <views/overlays/rain_ovl.h>
 #include <views/overlays/thunder_ovl.h>
@@ -167,6 +168,7 @@ void hourly_chime() {
             tk_date_t today = get_current_date();
             if(today.day == 1 && today.month == 1 && today.year > 2000) {
                 push_state(STATE_NEW_YEAR, TRANSITION_SLIDE_VERTICAL_UP);
+                home_assistant_mqtt_post_event(MqttEventKind::NEW_YEAR_FESTIVITIES);
                 // New Year animation plays the melody, so no chime
                 return;
             }

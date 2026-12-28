@@ -12,6 +12,7 @@
 #define HAS_IR_RECEIVER
 #define HAS_FREE_TEXT_SCROLL
 #define HAS_OTAFVU
+#define HAS_HOME_ASSISTANT_MQTT
 
 // Plasma Information System OS (not DOS, there's no disk in it!)
 #define PRODUCT_NAME "LePIS-OS"
