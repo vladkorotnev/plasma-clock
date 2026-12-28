@@ -178,6 +178,7 @@ void dismiss_upcoming_alarm() {
     today = get_current_date();
 
     _mark_alarm_triggered(today, next_idx);
+    home_assistant_mqtt_post_event(MqttEventKind::ALARM_CANCELLED);
 }
 
 void alarm_init(SensorPool* s) {

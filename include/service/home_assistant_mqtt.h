@@ -5,6 +5,8 @@
 
 enum class MqttEventKind : uint8_t {
     ALARM_TRIGGERED,
+    ALARM_CANCELLED,
+    NEW_YEAR_FESTIVITIES,
 
     MAX_INVALID
 };

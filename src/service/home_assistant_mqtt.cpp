@@ -84,7 +84,9 @@ struct PublishedEvent {
 };
 
 static constexpr PublishedEvent published_events[] = {
-    { .kind = MqttEventKind::ALARM_TRIGGERED, .key = "alarm", .name = "Alarm", .event_type = "ringing" },
+    { .kind = MqttEventKind::ALARM_TRIGGERED, .key = "alarm", .name = "Alarm Ringing", .event_type = "ringing" },
+    { .kind = MqttEventKind::ALARM_CANCELLED, .key = "upcoming_alarm", .name = "Alarm Cancelled", .event_type = "cancelled"},
+    { .kind = MqttEventKind::NEW_YEAR_FESTIVITIES, .key = "happy_new_year", .name = "Happy New Year", .event_type = "happy_new_year"}
 };
 
 static constexpr size_t PUBLISHED_EVENT_COUNT = sizeof(published_events) / sizeof(published_events[0]);
