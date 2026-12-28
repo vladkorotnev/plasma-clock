@@ -9,7 +9,9 @@
 #include <network/netmgr.h>
 #include <os_config.h>
 #include <service/prefs.h>
+#include <service/alarm.h>
 #include <string.h>
+#include <time.h>
 
 static char LOG_TAG[] = "HA_MQTT";
 
@@ -17,6 +19,10 @@ static constexpr TickType_t CHECK_INTERVAL = pdMS_TO_TICKS(100);
 static constexpr TickType_t RETRY_INTERVAL = pdMS_TO_TICKS(10000);
 static constexpr TickType_t NUMERIC_INTERVAL = pdMS_TO_TICKS(30000);
 static constexpr TickType_t HEARTBEAT_INTERVAL = pdMS_TO_TICKS(300000);
+static constexpr TickType_t ALARM_CHECK_INTERVAL = pdMS_TO_TICKS(10000);
+
+#define HA_DEVICE_JSON "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s %s\",\"manufacturer\":\"PIS-OS\"}"
+#define HA_DEVICE_ARGS client_id, PRODUCT_NAME, client_id + 6
 
 struct PublishedSensor {
     sensor_id_t id;
@@ -70,6 +76,34 @@ static PublishedSensor published[] = {
     },
 };
 
+struct PublishedEvent {
+    MqttEventKind kind;
+    const char * key;
+    const char * name;
+    const char * event_type;
+};
+
+static constexpr PublishedEvent published_events[] = {
+    { .kind = MqttEventKind::ALARM_TRIGGERED, .key = "alarm", .name = "Alarm", .event_type = "ringing" },
+};
+
+static constexpr size_t PUBLISHED_EVENT_COUNT = sizeof(published_events) / sizeof(published_events[0]);
+
+static constexpr bool events_match_enum_order(size_t index = 0) {
+    return index == PUBLISHED_EVENT_COUNT ||
+           (published_events[index].kind == static_cast<MqttEventKind>(index) &&
+            events_match_enum_order(index + 1));
+}
+
+static_assert(PUBLISHED_EVENT_COUNT == static_cast<size_t>(MqttEventKind::MAX_INVALID),
+              "Every MQTT event kind needs a mapping");
+static_assert(events_match_enum_order(), "MQTT event mappings must follow enum order");
+
+static const PublishedEvent * find_published_event(MqttEventKind kind) {
+    const size_t index = static_cast<size_t>(kind);
+    return index < PUBLISHED_EVENT_COUNT ? &published_events[index] : nullptr;
+}
+
 static SensorPool * sensor_pool;
 static WiFiClient tcp;
 static PubSubClient mqtt(tcp);
@@ -81,6 +115,119 @@ static char client_id[24];
 static char base_topic[40];
 static char availability_topic[56];
 static bool refresh_states;
+static QueueHandle_t event_queue;
+static TickType_t last_alarm_check;
+static char last_next_alarm[32];
+static bool next_alarm_available;
+
+void home_assistant_mqtt_post_event(MqttEventKind kind) {
+    if(event_queue == nullptr) return;
+    xQueueSend(event_queue, &kind, 0);
+}
+
+static void discard_events() {
+    if(event_queue == nullptr) return;
+    MqttEventKind kind;
+    while(xQueueReceive(event_queue, &kind, 0) == pdTRUE) { }
+}
+
+static bool publish_next_alarm_discovery() {
+    char topic[100];
+    char state_topic[80];
+    char alarm_availability_topic[80];
+    char payload[512];
+
+    snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_next_alarm/config", client_id);
+    snprintf(state_topic, sizeof(state_topic), "%s/next_alarm", base_topic);
+    snprintf(alarm_availability_topic, sizeof(alarm_availability_topic), "%s/next_alarm/availability", base_topic);
+    int length = snprintf(payload, sizeof(payload),
+        "{\"name\":\"Next alarm\",\"device_class\":\"timestamp\","
+        "\"unique_id\":\"%s_next_alarm\",\"state_topic\":\"%s\","
+        "\"availability\":[{\"topic\":\"%s\"},{\"topic\":\"%s\"}],"
+        "\"availability_mode\":\"all\"," HA_DEVICE_JSON "}",
+        client_id, state_topic, availability_topic, alarm_availability_topic,
+        HA_DEVICE_ARGS);
+    return length >= 0 && length < sizeof(payload) && mqtt.publish(topic, payload, true);
+}
+
+static bool publish_event_discovery(const PublishedEvent & event) {
+    char topic[100];
+    char state_topic[80];
+    char payload[512];
+
+    snprintf(topic, sizeof(topic), "homeassistant/event/%s_%s/config", client_id, event.key);
+    snprintf(state_topic, sizeof(state_topic), "%s/%s/event", base_topic, event.key);
+    const int length = snprintf(payload, sizeof(payload),
+        "{\"name\":\"%s\",\"event_types\":[\"%s\"],"
+        "\"unique_id\":\"%s_%s\",\"state_topic\":\"%s\","
+        "\"availability_topic\":\"%s\"," HA_DEVICE_JSON "}",
+        event.name, event.event_type, client_id, event.key,
+        state_topic, availability_topic, HA_DEVICE_ARGS);
+    return length >= 0 && length < sizeof(payload) && mqtt.publish(topic, payload, true);
+}
+
+static bool format_later_today_utc(const alarm_setting_t & alarm, char * destination, size_t capacity) {
+    if(destination == nullptr || capacity == 0) return false;
+
+    time_t now;
+    time(&now);
+    struct tm local_now;
+    localtime_r(&now, &local_now);
+    if(local_now.tm_year + 1900 < 2020) return false;
+
+    local_now.tm_hour = alarm.hour;
+    local_now.tm_min = alarm.minute;
+    local_now.tm_sec = 0;
+    local_now.tm_isdst = -1;
+    const time_t candidate = mktime(&local_now);
+    if(candidate <= now) return false;
+
+    struct tm utc;
+    gmtime_r(&candidate, &utc);
+    return strftime(destination, capacity, "%Y-%m-%dT%H:%M:%SZ", &utc) != 0;
+}
+
+static bool publish_next_alarm(TickType_t now, bool force) {
+    if(!force && now - last_alarm_check < ALARM_CHECK_INTERVAL) return true;
+    last_alarm_check = now;
+
+    char upcoming[32] = { 0 };
+    const alarm_setting_t * alarm = get_upcoming_alarm();
+    if(alarm != nullptr) {
+        format_later_today_utc(*alarm, upcoming, sizeof(upcoming));
+    }
+
+    const bool available = upcoming[0] != 0;
+    if(!force && available == next_alarm_available &&
+       (!available || strcmp(upcoming, last_next_alarm) == 0)) return true;
+
+    char topic[80];
+    if(available) {
+        snprintf(topic, sizeof(topic), "%s/next_alarm", base_topic);
+        if(!mqtt.publish(topic, upcoming, false)) return false;
+    }
+
+    snprintf(topic, sizeof(topic), "%s/next_alarm/availability", base_topic);
+    if(!mqtt.publish(topic, available ? "online" : "offline", true)) return false;
+    next_alarm_available = available;
+    snprintf(last_next_alarm, sizeof(last_next_alarm), "%s", upcoming);
+    return true;
+}
+
+static bool publish_events() {
+    if(event_queue == nullptr) return true;
+    char topic[80];
+    char payload[80];
+    MqttEventKind kind;
+    while(xQueueReceive(event_queue, &kind, 0) == pdTRUE) {
+        const PublishedEvent * event = find_published_event(kind);
+        if(event == nullptr) continue;
+        snprintf(topic, sizeof(topic), "%s/%s/event", base_topic, event->key);
+        const int length = snprintf(payload, sizeof(payload), "{\"event_type\":\"%s\"}", event->event_type);
+        if(length < 0 || length >= sizeof(payload) || !mqtt.publish(topic, payload, false)) return false;
+    }
+    return true;
+}
 
 static bool publish_discovery(const PublishedSensor & sensor) {
     char topic[100];
@@ -92,10 +239,9 @@ static bool publish_discovery(const PublishedSensor & sensor) {
     const int length = snprintf(payload, sizeof(payload),
         "{\"name\":\"%s\",%s\"unique_id\":\"%s_%s\","
         "\"state_topic\":\"%s\",\"availability_topic\":\"%s\","
-        "\"expire_after\":600,\"device\":{\"identifiers\":[\"%s\"],"
-        "\"name\":\"%s %s\",\"manufacturer\":\"PIS-OS\"}}",
+        "\"expire_after\":600," HA_DEVICE_JSON "}",
         sensor.name, sensor.discovery_fields, client_id, sensor.key,
-        state_topic, availability_topic, client_id, PRODUCT_NAME, client_id + 6);
+        state_topic, availability_topic, HA_DEVICE_ARGS);
     if(length < 0 || length >= sizeof(payload)) {
         ESP_LOGE(LOG_TAG, "Discovery payload too large for %s", sensor.key);
         return false;
@@ -160,6 +306,7 @@ static void HomeAssistantMqttTask(void *) {
     bool network_was_ready = false;
     while(true) {
         if(!NetworkManager::is_up() || NetworkManager::is_softAP()) {
+            discard_events();
             if(network_was_ready) {
                 tcp.stop();
                 network_was_ready = false;
@@ -170,6 +317,7 @@ static void HomeAssistantMqttTask(void *) {
         network_was_ready = true;
 
         if(!mqtt.connected()) {
+            discard_events();
             const char * user = broker_user.length() ? broker_user.c_str() : nullptr;
             const char * pass = broker_user.length() ? broker_pass.c_str() : nullptr;
             if(!mqtt.connect(client_id, user, pass, availability_topic, 0, true, "offline")) {
@@ -192,6 +340,11 @@ static void HomeAssistantMqttTask(void *) {
                     break;
                 }
             }
+            if(discovered) discovered = publish_next_alarm_discovery();
+            for(uint8_t index = 0; discovered && index < static_cast<uint8_t>(MqttEventKind::MAX_INVALID); ++index) {
+                const PublishedEvent * event = find_published_event(static_cast<MqttEventKind>(index));
+                if(event != nullptr) discovered = publish_event_discovery(*event);
+            }
             if(!discovered) {
                 mqtt.disconnect();
                 vTaskDelay(RETRY_INTERVAL);
@@ -210,6 +363,8 @@ static void HomeAssistantMqttTask(void *) {
                 break;
             }
         }
+        if(published_all) published_all = publish_next_alarm(now, refresh_states);
+        if(published_all) published_all = publish_events();
         if(!published_all) {
             mqtt.disconnect();
             continue;
@@ -225,6 +380,8 @@ void home_assistant_mqtt_start(SensorPool * sensors) {
     if(broker_host.isEmpty()) return;
 
     sensor_pool = sensors;
+    event_queue = xQueueCreate(8, sizeof(MqttEventKind));
+    if(event_queue == nullptr) ESP_LOGE(LOG_TAG, "MQTT event queue creation failed");
     broker_user = prefs_get_string(PREFS_KEY_MQTT_USER);
     broker_pass = prefs_get_string(PREFS_KEY_MQTT_PASS);
     const int saved_port = prefs_get_int(PREFS_KEY_MQTT_PORT);
@@ -244,5 +401,6 @@ void home_assistant_mqtt_start(SensorPool * sensors) {
 #else
 
 void home_assistant_mqtt_start(SensorPool *) { }
+void home_assistant_mqtt_post_event(MqttEventKind) { }
 
 #endif

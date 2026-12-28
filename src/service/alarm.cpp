@@ -3,6 +3,7 @@
 #include <service/prefs.h>
 #include <state.h>
 #include <os_config.h>
+#include <service/home_assistant_mqtt.h>
 
 static char LOG_TAG[] = "ALM";
 
@@ -74,6 +75,7 @@ static void _trigger_alarm_if_needed(tk_date& today, int index) {
     }
 
     push_state(STATE_ALARMING, TRANSITION_WIPE);
+    home_assistant_mqtt_post_event(MqttEventKind::ALARM_TRIGGERED);
 }
 
 static void alarm_task(void*) {
