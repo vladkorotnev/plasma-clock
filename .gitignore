@@ -9,3 +9,11 @@ captures/
 /data/music/WIP*.pomf
 /webroot/fvudata/*
 /local/
+/helper/pomf-play/node_modules/
+/helper/pomf-play/dist/
+/helper/pomf-play/.vite/
+/helper/pomf-play/.DS_Store
+/helper/pomf-play/test-results/
+/helper/pomf-play/playwright-report/
+/helper/chimes/wip-*
+/helper/chimes-todo/
